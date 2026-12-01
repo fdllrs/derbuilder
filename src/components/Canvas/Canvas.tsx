@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback } from 'react'
+import { useRef, useState, useCallback, useEffect } from 'react'
 import { useDiagramStore } from '../../store/diagramStore'
 import { useUIStore } from '../../store/uiStore'
 import { usePanZoom } from '../../hooks/usePanZoom'
@@ -15,12 +15,14 @@ import { DEFAULT_SIZES, type NodeType, type Port } from '../../types/diagram'
 import styles from './Canvas.module.css'
 
 interface CanvasProps {
+  svgRef?: React.RefObject<SVGSVGElement>
   onValidationWarning: (message: string) => void
   warnedEdgeIds: Set<string>
 }
 
-export function Canvas({ onValidationWarning, warnedEdgeIds }: CanvasProps) {
-  const svgRef = useRef<SVGSVGElement>(null)
+export function Canvas({ svgRef: externalSvgRef, onValidationWarning, warnedEdgeIds }: CanvasProps) {
+  const localSvgRef = useRef<SVGSVGElement>(null)
+  const svgRef = externalSvgRef ?? localSvgRef
 
   // Store
   const nodes = useDiagramStore((s) => s.diagram.nodes)
@@ -61,7 +63,12 @@ export function Canvas({ onValidationWarning, warnedEdgeIds }: CanvasProps) {
     origY: number
   } | null>(null)
   // Rubber-band select state
-  const rubberState = useRef<{ startX: number; startY: number } | null>(null)
+  const rubberState = useRef<{
+    startX: number
+    startY: number
+    startClientX: number
+    startClientY: number
+  } | null>(null)
   const [rubberBand, setRubberBand] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
 
   // Canvas cursor
@@ -167,10 +174,33 @@ export function Canvas({ onValidationWarning, warnedEdgeIds }: CanvasProps) {
     [setSelected, addToSelection],
   )
 
+  // Window blur: reset any active drag states
+  useEffect(() => {
+    const handleBlur = () => {
+      rubberState.current = null
+      setRubberBand(null)
+      dragState.current = null
+      endConnectionDrag()
+    }
+    window.addEventListener('blur', handleBlur)
+    return () => window.removeEventListener('blur', handleBlur)
+  }, [endConnectionDrag])
+
   // ─── SVG pointer events ──────────────────────────────────────
 
   const handleSVGPointerMove = useCallback(
     (e: React.PointerEvent) => {
+      // Defensive: if buttons is explicitly 0, no mouse buttons are pressed
+      if (e.buttons === 0) {
+        if (rubberState.current || rubberBand) {
+          rubberState.current = null
+          setRubberBand(null)
+        }
+        if (dragState.current) {
+          dragState.current = null
+        }
+      }
+
       const pos = toDiag(e)
 
       // Update connection drag
@@ -193,15 +223,22 @@ export function Canvas({ onValidationWarning, warnedEdgeIds }: CanvasProps) {
         return
       }
 
-      // Rubber band
-      if (rubberState.current) {
-        const { startX, startY } = rubberState.current
-        setRubberBand({
-          x: Math.min(startX, pos.x),
-          y: Math.min(startY, pos.y),
-          w: Math.abs(pos.x - startX),
-          h: Math.abs(pos.y - startY),
-        })
+      // Rubber band: only if primary button is held down (or buttons unsupported)
+      if (rubberState.current && (e.buttons === undefined || (e.buttons & 1) === 1)) {
+        const dist = Math.hypot(
+          e.clientX - rubberState.current.startClientX,
+          e.clientY - rubberState.current.startClientY,
+        )
+        // Drag threshold: require moving >= 4px before activating rubber band
+        if (dist >= 4 || rubberBand !== null) {
+          const { startX, startY } = rubberState.current
+          setRubberBand({
+            x: Math.min(startX, pos.x),
+            y: Math.min(startY, pos.y),
+            w: Math.abs(pos.x - startX),
+            h: Math.abs(pos.y - startY),
+          })
+        }
         return
       }
 
@@ -212,67 +249,73 @@ export function Canvas({ onValidationWarning, warnedEdgeIds }: CanvasProps) {
       })
       setHoveredNodeId(hovered?.id ?? null)
     },
-    [connectionDrag.active, nodes, updateConnectionDrag, updateNode, snapEnabled, viewport],
+    [connectionDrag.active, nodes, updateConnectionDrag, updateNode, snapEnabled, viewport, rubberBand],
   )
 
   const handleSVGPointerUp = useCallback(
     (e: React.PointerEvent) => {
+      if (svgRef.current?.hasPointerCapture(e.pointerId)) {
+        svgRef.current.releasePointerCapture(e.pointerId)
+      }
+
       // Finish connection drag
-      if (connectionDrag.active && connectionDrag.sourceId) {
-        const pos = toDiag(e)
-        const targetNode = nodes.find((n) => {
-          // Find the node under the cursor (rough hit test)
-          return (
-            n.id !== connectionDrag.sourceId &&
-            Math.abs(n.x - pos.x) <= n.width / 2 + 12 &&
-            Math.abs(n.y - pos.y) <= n.height / 2 + 12
-          )
-        })
-
-        if (targetNode && connectionDrag.sourcePort) {
-          const targetPort = closestPort(targetNode, pos.x, pos.y)
-          const sourceNode = nodes.find((n) => n.id === connectionDrag.sourceId)!
-
-          const sourceIsEntity = sourceNode.type.startsWith('entity')
-          const targetIsEntity = targetNode.type.startsWith('entity')
-
-          if (sourceIsEntity && targetIsEntity) {
-            // Auto-insert Relationship between entities
-            const midX = (sourceNode.x + targetNode.x) / 2
-            const midY = (sourceNode.y + targetNode.y) / 2
-            const snapped = snapEnabled ? snapPoint(midX, midY, true) : { x: midX, y: midY }
-            const relId = addNode('relationship', snapped.x, snapped.y)
-
-            const mockRel = { ...DEFAULT_SIZES['relationship'], x: snapped.x, y: snapped.y } as any
-            const relPortForSource = closestPort(mockRel, sourceNode.x, sourceNode.y)
-            const relPortForTarget = closestPort(mockRel, targetNode.x, targetNode.y)
-
-            addEdge(sourceNode.id, connectionDrag.sourcePort, relId, relPortForSource)
-            addEdge(relId, relPortForTarget, targetNode.id, targetPort)
-
-            setSelected([relId])
-            setTimeout(() => startRenaming(relId), 0)
-          } else {
-            // Validate before creating
-            const warnings = validateEdge(
-              { sourceId: sourceNode.id, targetId: targetNode.id },
-              nodes,
+      if (connectionDrag.active) {
+        if (connectionDrag.sourceId && connectionDrag.sourcePort) {
+          const pos = toDiag(e)
+          const targetNode = nodes.find((n) => {
+            // Find the node under the cursor (rough hit test)
+            return (
+              n.id !== connectionDrag.sourceId &&
+              Math.abs(n.x - pos.x) <= n.width / 2 + 12 &&
+              Math.abs(n.y - pos.y) <= n.height / 2 + 12
             )
-            if (warnings.length > 0) {
-              onValidationWarning(warnings[0].message)
+          })
+
+          if (targetNode) {
+            const targetPort = closestPort(targetNode, pos.x, pos.y)
+            const sourceNode = nodes.find((n) => n.id === connectionDrag.sourceId)!
+
+            const sourceIsEntity = sourceNode.type.startsWith('entity')
+            const targetIsEntity = targetNode.type.startsWith('entity')
+
+            if (sourceIsEntity && targetIsEntity) {
+              // Auto-insert Relationship between entities
+              const midX = (sourceNode.x + targetNode.x) / 2
+              const midY = (sourceNode.y + targetNode.y) / 2
+              const snapped = snapEnabled ? snapPoint(midX, midY, true) : { x: midX, y: midY }
+              const relId = addNode('relationship', snapped.x, snapped.y)
+
+              const mockRel = { ...DEFAULT_SIZES['relationship'], x: snapped.x, y: snapped.y } as any
+              const relPortForSource = closestPort(mockRel, sourceNode.x, sourceNode.y)
+              const relPortForTarget = closestPort(mockRel, targetNode.x, targetNode.y)
+
+              addEdge(sourceNode.id, connectionDrag.sourcePort, relId, relPortForSource)
+              addEdge(relId, relPortForTarget, targetNode.id, targetPort)
+
+              setSelected([relId])
+              setTimeout(() => startRenaming(relId), 0)
+            } else {
+              // Validate before creating
+              const warnings = validateEdge(
+                { sourceId: sourceNode.id, targetId: targetNode.id },
+                nodes,
+              )
+              if (warnings.length > 0) {
+                onValidationWarning(warnings[0].message)
+              }
+              // Still create even with warnings (soft warnings)
+              const edgeId = addEdge(
+                connectionDrag.sourceId,
+                connectionDrag.sourcePort,
+                targetNode.id,
+                targetPort,
+              )
+              setSelected([edgeId])
             }
-            // Still create even with warnings (soft warnings)
-            const edgeId = addEdge(
-              connectionDrag.sourceId,
-              connectionDrag.sourcePort,
-              targetNode.id,
-              targetPort,
-            )
-            setSelected([edgeId])
-          }
 
-          // Switch to pointer tool after any successful connection
-          setTool('pointer')
+            // Switch to pointer tool after any successful connection
+            setTool('pointer')
+          }
         }
         endConnectionDrag()
         return
@@ -284,46 +327,86 @@ export function Canvas({ onValidationWarning, warnedEdgeIds }: CanvasProps) {
         return
       }
 
-      // Finish rubber band
-      if (rubberState.current && rubberBand) {
-        const inBand = nodes
-          .filter((n) => {
-            return (
-              n.x >= rubberBand.x &&
-              n.x <= rubberBand.x + rubberBand.w &&
-              n.y >= rubberBand.y &&
-              n.y <= rubberBand.y + rubberBand.h
-            )
-          })
-          .map((n) => n.id)
-        if (inBand.length > 0) setSelected(inBand)
+      // Finish rubber band — ALWAYS clean up rubberState and rubberBand
+      if (rubberState.current) {
+        if (rubberBand && (rubberBand.w > 2 || rubberBand.h > 2)) {
+          const rx1 = rubberBand.x
+          const rx2 = rubberBand.x + rubberBand.w
+          const ry1 = rubberBand.y
+          const ry2 = rubberBand.y + rubberBand.h
+
+          const inBand = nodes
+            .filter((n) => {
+              const nw = n.width
+              const nh = n.height
+              const nx1 = n.x - nw / 2
+              const nx2 = n.x + nw / 2
+              const ny1 = n.y - nh / 2
+              const ny2 = n.y + nh / 2
+
+              const centerIn =
+                n.x >= rx1 && n.x <= rx2 && n.y >= ry1 && n.y <= ry2
+              const bboxIntersects =
+                nx1 <= rx2 && nx2 >= rx1 && ny1 <= ry2 && ny2 >= ry1
+
+              return centerIn || bboxIntersects
+            })
+            .map((n) => n.id)
+
+          if (inBand.length > 0) {
+            if (e.shiftKey) {
+              setSelected(Array.from(new Set([...selectedIds, ...inBand])))
+            } else {
+              setSelected(inBand)
+            }
+          }
+        }
         rubberState.current = null
         setRubberBand(null)
       }
     },
-    [connectionDrag, nodes, addEdge, endConnectionDrag, setSelected, rubberBand, onValidationWarning],
+    [
+      connectionDrag,
+      nodes,
+      addEdge,
+      addNode,
+      endConnectionDrag,
+      setSelected,
+      selectedIds,
+      rubberBand,
+      onValidationWarning,
+      setTool,
+      snapEnabled,
+      startRenaming,
+      viewport,
+    ],
   )
 
   const handleSVGPointerDown = useCallback(
     (e: React.PointerEvent) => {
-      // Middle mouse handled by usePanZoom
-      if (e.button === 1) return
-      if (e.button !== 0) return
+      // Ignore non-primary buttons (e.g. middle mouse button 1, right click 2)
+      if (e.button !== undefined && e.button !== 0) return
 
       const pos = toDiag(e)
 
       // If clicked on empty canvas area and tool is pointer → start rubber band
       if (activeTool === 'pointer') {
-        clearSelection()
-        rubberState.current = { startX: pos.x, startY: pos.y }
+        if (!e.shiftKey) {
+          clearSelection()
+        }
+        rubberState.current = {
+          startX: pos.x,
+          startY: pos.y,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+        }
+        svgRef.current?.setPointerCapture(e.pointerId)
       } else {
         // Placed a new node
         handleCanvasClick(e)
       }
     },
-    // We need handleCanvasClick dependencies here, which we can just inline or rely on the fact that handleCanvasClick is already available.
-    // wait, handleCanvasClick is defined above this block.
-    [activeTool, viewport, handleCanvasClick],
+    [activeTool, viewport, handleCanvasClick, clearSelection],
   )
 
   // Connection drag source port absolute position
@@ -351,6 +434,7 @@ export function Canvas({ onValidationWarning, warnedEdgeIds }: CanvasProps) {
         onPointerDown={handleSVGPointerDown}
         onPointerMove={handleSVGPointerMove}
         onPointerUp={handleSVGPointerUp}
+        onPointerCancel={handleSVGPointerUp}
         tabIndex={0}
       >
         {/* Screen-space grid (rendered before transform group) */}

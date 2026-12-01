@@ -1,4 +1,5 @@
 import type { DiagramState, Edge, Node, ValidationResult } from '../types/diagram'
+import { isEntityNode, isRelationshipNode, isAttributeNode } from '../types/diagram'
 
 /** Validate a single edge being created */
 export function validateEdge(
@@ -11,8 +12,8 @@ export function validateEdge(
   if (!source || !target) return results
 
   // Attribute → Attribute connection
-  const sourceIsAttr = source.type.startsWith('attr')
-  const targetIsAttr = target.type.startsWith('attr')
+  const sourceIsAttr = isAttributeNode(source)
+  const targetIsAttr = isAttributeNode(target)
   if (sourceIsAttr && targetIsAttr) {
     results.push({
       message: 'Los atributos no pueden conectarse entre sí',
@@ -23,8 +24,8 @@ export function validateEdge(
   // Multivalued attribute connected to a relationship
   const sourceIsMulti = source.type === 'attr-multivalued'
   const targetIsMulti = target.type === 'attr-multivalued'
-  const targetIsRelation = target.type.startsWith('relationship')
-  const sourceIsRelation = source.type.startsWith('relationship')
+  const targetIsRelation = isRelationshipNode(target)
+  const sourceIsRelation = isRelationshipNode(source)
 
   if (sourceIsMulti && targetIsRelation) {
     results.push({
@@ -81,7 +82,7 @@ export function validateDiagram(state: DiagramState): ValidationResult[] {
             : e.targetId === node.id
             ? nodes.find((n) => n.id === e.sourceId)
             : null
-        return other?.type === 'entity-strong' || other?.type === 'entity-weak'
+        return isEntityNode(other)
       })
       if (!hasEntity) {
         results.push({

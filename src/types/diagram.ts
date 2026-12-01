@@ -21,6 +21,58 @@ export type HierarchyCoverage = 'total' | 'partial'
 
 export type HierarchyOverlap = 'disjoint' | 'overlapping'
 
+// ─── Type guards & DER domain helpers ──────────────────────────
+
+export function isEntityNode(node?: { type: NodeType } | null): boolean {
+  return node?.type === 'entity-strong' || node?.type === 'entity-weak'
+}
+
+export function isRelationshipNode(node?: { type: NodeType } | null): boolean {
+  return node?.type === 'relationship' || node?.type === 'relationship-identifying'
+}
+
+export function isAttributeNode(node?: { type: NodeType } | null): boolean {
+  return !!node && node.type.startsWith('attr')
+}
+
+export function isHierarchyNode(node?: { type: NodeType } | null): boolean {
+  return node?.type === 'hierarchy-node'
+}
+
+/**
+ * In DER, cardinality and participation belong exclusively to an entity
+ * participating in a relationship.
+ * Checks whether the source endpoint represents such an entity.
+ */
+export function isEntitySourceEdge(
+  source?: { type: NodeType } | null,
+  target?: { type: NodeType } | null,
+): boolean {
+  return isEntityNode(source) && isRelationshipNode(target)
+}
+
+/**
+ * In DER, cardinality and participation belong exclusively to an entity
+ * participating in a relationship.
+ * Checks whether the target endpoint represents such an entity.
+ */
+export function isEntityTargetEdge(
+  source?: { type: NodeType } | null,
+  target?: { type: NodeType } | null,
+): boolean {
+  return isEntityNode(target) && isRelationshipNode(source)
+}
+
+/**
+ * Checks whether an edge connects an entity and a relationship.
+ */
+export function isEntityRelationshipEdge(
+  source?: { type: NodeType } | null,
+  target?: { type: NodeType } | null,
+): boolean {
+  return isEntitySourceEdge(source, target) || isEntityTargetEdge(source, target)
+}
+
 // ─── Diagram elements ──────────────────────────────────────────
 
 export interface Node {

@@ -1,5 +1,6 @@
 import { useDiagramStore } from '../../store/diagramStore'
 import type { Edge, Cardinality, Participation } from '../../types/diagram'
+import { isEntitySourceEdge, isEntityTargetEdge } from '../../types/diagram'
 import styles from './PropertiesPanel.module.css'
 
 interface Props { edge: Edge }
@@ -61,10 +62,10 @@ export function EdgeProps({ edge }: Props) {
   const sourceNode = nodes.find((n) => n.id === edge.sourceId)
   const targetNode = nodes.find((n) => n.id === edge.targetId)
 
-  const isEntitySource = sourceNode?.type.startsWith('entity')
-  const isEntityTarget = targetNode?.type.startsWith('entity')
+  const isEntitySource = isEntitySourceEdge(sourceNode, targetNode)
+  const isEntityTarget = isEntityTargetEdge(sourceNode, targetNode)
 
-  // If neither side is an entity, don't show any properties
+  // In DER, only edges connecting an entity with a relationship carry cardinality/participation
   if (!isEntitySource && !isEntityTarget) {
     return (
       <div className={styles.section}>
@@ -78,14 +79,14 @@ export function EdgeProps({ edge }: Props) {
       {isEntitySource && (
         <>
           <div>
-            <div className={styles.label}>Cardinalidad {isEntityTarget ? '— lado origen' : ''}</div>
+            <div className={styles.label}>Cardinalidad</div>
             <CardinalitySelect
               value={edge.cardinalityAtSource}
               onChange={(v) => updateEdge(edge.id, { cardinalityAtSource: v })}
             />
           </div>
           <div>
-            <div className={styles.label}>Participación {isEntityTarget ? '— lado origen' : ''}</div>
+            <div className={styles.label}>Participación</div>
             <ParticipationToggle
               value={edge.participationAtSource}
               onChange={(v) => updateEdge(edge.id, { participationAtSource: v })}
@@ -94,21 +95,17 @@ export function EdgeProps({ edge }: Props) {
         </>
       )}
 
-      {isEntitySource && isEntityTarget && (
-        <div style={{ height: 1, background: 'var(--border-panel)' }} />
-      )}
-
       {isEntityTarget && (
         <>
           <div>
-            <div className={styles.label}>Cardinalidad {isEntitySource ? '— lado destino' : ''}</div>
+            <div className={styles.label}>Cardinalidad</div>
             <CardinalitySelect
               value={edge.cardinalityAtTarget}
               onChange={(v) => updateEdge(edge.id, { cardinalityAtTarget: v })}
             />
           </div>
           <div>
-            <div className={styles.label}>Participación {isEntitySource ? '— lado destino' : ''}</div>
+            <div className={styles.label}>Participación</div>
             <ParticipationToggle
               value={edge.participationAtTarget}
               onChange={(v) => updateEdge(edge.id, { participationAtTarget: v })}

@@ -1,4 +1,5 @@
 import type { Edge, Node } from '../../types/diagram'
+import { isEntitySourceEdge, isEntityTargetEdge, isHierarchyNode } from '../../types/diagram'
 import { getPortPosition, cardinalityLabelPos, participationCirclePos } from '../../utils/geometry'
 
 interface EdgeShapeProps {
@@ -17,8 +18,9 @@ export function EdgeShape({ edge, nodes, selected, onPointerDown, warned }: Edge
   const src = getPortPosition(source, edge.sourcePort)
   const tgt = getPortPosition(target, edge.targetPort)
 
-  const isEntitySource = source.type.startsWith('entity')
-  const isEntityTarget = target.type.startsWith('entity')
+  // In DER, only entities participating in a relationship display cardinality/participation
+  const isEntitySource = isEntitySourceEdge(source, target)
+  const isEntityTarget = isEntityTargetEdge(source, target)
 
   const stroke = warned
     ? 'var(--warning)'
@@ -27,10 +29,8 @@ export function EdgeShape({ edge, nodes, selected, onPointerDown, warned }: Edge
     : 'var(--border-default)'
 
   // Hierarchy edge: the line from superentity → circle is dashed if partial coverage
-  const isHierarchyEdge =
-    source.type === 'hierarchy-node' || target.type === 'hierarchy-node'
-  const hierarchyNode =
-    source.type === 'hierarchy-node' ? source : target.type === 'hierarchy-node' ? target : null
+  const isHierarchyEdge = isHierarchyNode(source) || isHierarchyNode(target)
+  const hierarchyNode = isHierarchyNode(source) ? source : isHierarchyNode(target) ? target : null
   const strokeDasharray =
     isHierarchyEdge && hierarchyNode?.coverage === 'partial' ? '5 3' : undefined
 

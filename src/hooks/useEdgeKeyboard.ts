@@ -2,13 +2,12 @@ import { useEffect } from 'react'
 import { useDiagramStore } from '../store/diagramStore'
 import { useUIStore } from '../store/uiStore'
 import type { Cardinality } from '../types/diagram'
+import { isEntitySourceEdge, isEntityTargetEdge } from '../types/diagram'
 
 /**
  * When a single edge is selected, keyboard shortcuts set cardinality/participation.
- * 1/N/M/P → source cardinality
- * Shift+1/N/M/P → target cardinality
- * T → toggle participation at source
- * Shift+T → toggle participation at target
+ * 1/N/M/P → cardinality on the entity side
+ * T → toggle participation on the entity side
  */
 export function useEdgeKeyboard() {
   const selectedIds = useUIStore((s) => s.selectedIds)
@@ -28,16 +27,14 @@ export function useEdgeKeyboard() {
 
       const sourceNode = nodes.find((n) => n.id === edge.sourceId)
       const targetNode = nodes.find((n) => n.id === edge.targetId)
-      const isEntitySource = sourceNode?.type.startsWith('entity')
-      const isEntityTarget = targetNode?.type.startsWith('entity')
+      const isEntitySource = isEntitySourceEdge(sourceNode, targetNode)
+      const isEntityTarget = isEntityTargetEdge(sourceNode, targetNode)
+
+      // In DER, only edges connecting an entity with a relationship carry cardinality/participation
+      if (!isEntitySource && !isEntityTarget) return
 
       const key = e.key.toLowerCase()
-      const shift = e.shiftKey
-
-      let applySide = shift ? 'target' : 'source'
-      if (isEntitySource && !isEntityTarget) applySide = 'source'
-      if (!isEntitySource && isEntityTarget) applySide = 'target'
-      // If neither is entity, applySide doesn't really matter, it won't render anyway
+      const applySide: 'source' | 'target' = isEntitySource ? 'source' : 'target'
 
       const cardMap: Record<string, Cardinality> = { '1': '1', n: 'n', m: 'm', p: 'p' }
 

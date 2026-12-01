@@ -8,7 +8,7 @@ import type {
   NodeType,
   Port,
 } from '../types/diagram'
-import { DEFAULT_SIZES } from '../types/diagram'
+import { DEFAULT_SIZES, isEntitySourceEdge, isEntityTargetEdge } from '../types/diagram'
 
 const MAX_HISTORY = 50
 
@@ -182,9 +182,10 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     const source = diagram.nodes.find((n) => n.id === sourceId)
     const target = diagram.nodes.find((n) => n.id === targetId)
 
-    // Default cardinality/participation based on connected types
-    const isEntitySource = source?.type.startsWith('entity')
-    const isEntityTarget = target?.type.startsWith('entity')
+    // Default cardinality/participation based on connected types:
+    // In DER, only entities participating in a relationship have cardinality
+    const isEntitySource = isEntitySourceEdge(source, target)
+    const isEntityTarget = isEntityTargetEdge(source, target)
 
     const edge: Edge = {
       id,

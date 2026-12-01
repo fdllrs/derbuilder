@@ -43,6 +43,7 @@ export default function App() {
       <div className={styles.body}>
         <Palette />
         <Canvas
+          svgRef={svgRef}
           onValidationWarning={(msg) => showToast(msg, 'warning')}
           warnedEdgeIds={warnedEdgeIds}
         />

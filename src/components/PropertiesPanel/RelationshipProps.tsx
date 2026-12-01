@@ -1,5 +1,6 @@
 import { useDiagramStore } from '../../store/diagramStore'
 import type { Node } from '../../types/diagram'
+import { isEntityNode } from '../../types/diagram'
 import styles from './PropertiesPanel.module.css'
 
 interface Props { node: Node }
@@ -18,7 +19,7 @@ export function RelationshipProps({ node }: Props) {
         : e.targetId === node.id
         ? nodes.find((n) => n.id === e.sourceId)
         : null
-    return other?.type.startsWith('entity')
+    return isEntityNode(other)
   })
   const degree =
     entityEdges.length === 1 ? 'Unaria' :
